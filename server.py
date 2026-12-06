@@ -17,7 +17,7 @@ from dotenv import load_dotenv
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
-from openai import AsyncOpenAI
+from openai import AsyncOpenAI, BadRequestError
 from pydantic import BaseModel
 
 load_dotenv()
@@ -27,11 +27,12 @@ SUPABASE_KEY = os.environ["SUPABASE_PUBLISHABLE_KEY"]
 # مدل متنی: Gemini (رایگان) از طریق رابط سازگار با OpenAI
 LLM_API_KEY = os.getenv("GEMINI_API_KEY") or os.getenv("LLM_API_KEY", "")
 LLM_BASE_URL = os.getenv("LLM_BASE_URL", "https://generativelanguage.googleapis.com/v1beta/openai/")
-LLM_MODEL = os.getenv("LLM_MODEL", "gemini-2.5-flash")
+LLM_MODEL = os.getenv("LLM_MODEL", "gemini-3.8-flash")
+LLM_REASONING = os.getenv("LLM_REASONING", "minimal")  # Gemini: minimal سریع‌ترین، low/medium/high فکر بیشتر. برای مدل‌های غیر Gemini مقدار off بگذار
 SERPER_API_KEY = os.getenv("SERPER_API_KEY", "")  # اختیاری؛ اگر نباشد از DuckDuckGo استفاده می‌شود
 ALLOWED_ORIGINS = [o.strip() for o in os.getenv("ALLOWED_ORIGINS", "*").split(",")]
 
-llm = AsyncOpenAI(api_key=LLM_API_KEY, base_url=LLM_BASE_URL)
+llm = AsyncOpenAI(api_key=LLM_API_KEY, base_url=LLM_BASE_URL, timeout=45.0, max_retries=1)
 BASE_DIR = Path(__file__).parent
 
 app = FastAPI(title="Persian Voice Assistant")
@@ -175,7 +176,14 @@ async def run_agent(messages: list[dict]) -> tuple[str, list[str], list[dict]]:
     images: list[str] = []
     commands: list[dict] = []
     for _ in range(5):
-        resp = await llm.chat.completions.create(model=LLM_MODEL, messages=messages, tools=TOOLS)
+        extra = {} if LLM_REASONING.lower() in ("", "off") else {"reasoning_effort": LLM_REASONING}
+        try:
+            resp = await llm.chat.completions.create(model=LLM_MODEL, messages=messages, tools=TOOLS, **extra)
+        except BadRequestError:
+            if not extra:
+                raise
+            # اگر مدل این سطح فکر کردن را قبول نکرد، با سطح پیش‌فرض خودش ادامه بده
+            resp = await llm.chat.completions.create(model=LLM_MODEL, messages=messages, tools=TOOLS)
         msg = resp.choices[0].message
         if not msg.tool_calls:
             return msg.content or "", images, commands
@@ -209,15 +217,17 @@ async def chat(body: ChatIn, authorization: str = Header(default="")):
     token = authorization.removeprefix("Bearer ").strip()
     if not token:
         raise HTTPException(401, "ابتدا وارد شو")
-    await verify_user(token)
-
     text = body.message.strip()
     if not text:
         raise HTTPException(400, "پیام خالی است")
 
-    history = await load_history(token)
+    _, history = await asyncio.gather(verify_user(token), load_history(token))
     messages = [{"role": "system", "content": SYSTEM_PROMPT}, *history, {"role": "user", "content": text}]
-    reply, images, commands = await run_agent(messages)
+    try:
+        reply, images, commands = await run_agent(messages)
+    except Exception as e:  # noqa: BLE001
+        print("LLM ERROR:", repr(e), flush=True)
+        raise HTTPException(502, f"خطا از مدل: {str(e)[:200]}")
 
     saved_reply = reply + ("\n[عکس ساخته شد]" if images else "")
     now = datetime.now(timezone.utc)
@@ -233,6 +243,11 @@ async def chat(body: ChatIn, authorization: str = Header(default="")):
         ],
     )
     return {"reply": reply, "images": images, "commands": commands}
+
+
+@app.get("/health")
+async def health():
+    return {"ok": True}
 
 
 @app.get("/")
