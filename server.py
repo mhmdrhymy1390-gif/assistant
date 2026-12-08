@@ -47,7 +47,7 @@ SYSTEM_PROMPT = (
     "تو یک دستیار صوتی فارسی‌زبان هستی. جواب‌ها را کوتاه، روان و مناسب شنیدن بنویس "
     "(بدون جدول و علامت‌های اضافه). "
     "برای اطلاعات تازه یا هر چیزی که مطمئن نیستی از web_search استفاده کن. "
-    "وقتی کاربر عکس خواست از generate_image استفاده کن. "
+    "وقتی کاربر عکس خواست از generate_image استفاده کن و توضیح کاربر را دقیق و کامل، بدون اضافه کردن یا حذف کردن هیچ جزئیاتی، به انگلیسی ترجمه کن و همان را به‌عنوان prompt بفرست. "
     "وقتی کاربر خواست برنامه‌ای باز شود، تماس گرفته شود یا سایتی باز شود از phone_command استفاده کن "
     "و بعد در یک جملهٔ کوتاه بگو چه کاری انجام شد."
 )
@@ -72,7 +72,7 @@ TOOLS = [
             "description": "ساخت عکس از روی توضیح متنی",
             "parameters": {
                 "type": "object",
-                "properties": {"prompt": {"type": "string", "description": "توضیح عکس (ترجیحاً انگلیسی)"}},
+                "properties": {"prompt": {"type": "string", "description": "ترجمهٔ دقیق و کامل توضیحات کاربر به انگلیسی؛ هیچ جزئیاتی اضافه یا کم نشود"}},
                 "required": ["prompt"],
             },
         },
@@ -168,7 +168,7 @@ async def tool_web_search(query: str) -> str:
 
 async def tool_generate_image(prompt: str) -> tuple[str, str | None]:
     # Pollinations: رایگان و بدون کلید (با محدودیت سرعت). تصویر مستقیم از آدرس نمایش داده می‌شود.
-    url = f"https://image.pollinations.ai/prompt/{quote(prompt)}?width=1024&height=1024&nologo=true"
+    url = f"https://image.pollinations.ai/prompt/{quote(prompt)}?width=1024&height=1024&nologo=true&enhance=false"
     return "عکس ساخته شد و به کاربر نمایش داده می‌شود.", url
 
 
